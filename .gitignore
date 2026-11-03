@@ -38,3 +38,8 @@ temp/
 
 # Surcharge cargo locale (chemins de la machine)
 .cargo/config.local.toml
+.logs/
+*.pem
+build/
+node_modules/
+__pycache__/
