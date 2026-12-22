@@ -233,11 +233,11 @@ fn apply_script(setup: &Path, log: &Path, sha256: &str) -> String {
     [
         "@echo off".to_string(),
         "ping -n 3 127.0.0.1 >nul".to_string(),
-        // Setup remplacé depuis sa vérification : on ne lance rien.
-        format!("powershell -NoProfile -NonInteractive -Command \"if ((Get-FileHash -Algorithm SHA256 -LiteralPath '{ps_path}').Hash -ne '{sha256}') {{ exit 1 }}\""),
-        format!("if errorlevel 1 (echo %date% %time% empreinte du Setup invalide, mise a jour annulee >> \"{}\" & exit /b 1)", log.display()),
         "taskkill /F /IM subtitle-service.exe >nul 2>&1".to_string(),
         "taskkill /F /IM media-indexer.exe >nul 2>&1".to_string(),
+        // Contrôle juste avant le lancement (Setup remplacé depuis sa vérification : on ne lance rien).
+        format!("powershell -NoProfile -NonInteractive -Command \"if ((Get-FileHash -Algorithm SHA256 -LiteralPath '{ps_path}').Hash -ne '{sha256}') {{ exit 1 }}\""),
+        format!("if errorlevel 1 (echo %date% %time% empreinte du Setup invalide, mise a jour annulee >> \"{}\" & exit /b 1)", log.display()),
         format!("\"{}\" /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /RELANCER=1", setup.display()),
         format!("echo %date% %time% setup code %errorlevel% >> \"{}\"", log.display()),
     ]
@@ -252,8 +252,10 @@ pub fn launch_installer(setup: &Path) {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let dir = setup.parent().unwrap_or(Path::new("."));
     let bat = dir.join("apply.cmd");
-    let Some(sha) = VERIFIES.lock().ok().and_then(|v| v.get(setup).cloned()) else { return };
-    if !sha.bytes().all(|b| b.is_ascii_hexdigit()) { return; }
+    let Some(sha) = VERIFIES.lock().ok().and_then(|v| v.get(setup).cloned()).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit())) else {
+        let _ = std::fs::write(dir.join("update.log"), "Setup non vérifié pendant cette session : mise à jour non lancée\r\n");
+        return;
+    };
     if std::fs::write(&bat, apply_script(setup, &dir.join("update.log"), &sha)).is_err() {
         return;
     }
