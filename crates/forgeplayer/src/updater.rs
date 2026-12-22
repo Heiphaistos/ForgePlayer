@@ -174,8 +174,13 @@ pub fn download(m: &Manifest, progress: impl Fn(u64, u64)) -> Result<PathBuf, St
         let _ = std::fs::remove_file(&dest);
         return Err(e);
     }
+    VERIFIES.lock().map_err(|e| e.to_string())?.insert(dest.clone(), m.sha256.to_ascii_lowercase());
     Ok(dest)
 }
+
+/// Setup téléchargé -> empreinte vérifiée : le script de fermeture la recontrôle juste avant de lancer le Setup
+/// (le dossier TEMP est modifiable par tout programme de l'utilisateur).
+static VERIFIES: std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// Lance une vérification sur un fil de fond (sans effet si une opération est déjà en cours).
 pub fn spawn_check(shared: &Shared) {
@@ -223,10 +228,14 @@ pub fn is_installed_copy() -> bool {
 
 /// Contenu du script détaché : attend la fermeture, arrête les deux services annexes (ils verrouillent
 /// leurs .exe), lance le Setup silencieux (qui relance l'appli via /RELANCER=1).
-fn apply_script(setup: &Path, log: &Path) -> String {
+fn apply_script(setup: &Path, log: &Path, sha256: &str) -> String {
+    let ps_path = setup.display().to_string().replace('\'', "''");
     [
         "@echo off".to_string(),
         "ping -n 3 127.0.0.1 >nul".to_string(),
+        // Setup remplacé depuis sa vérification : on ne lance rien.
+        format!("powershell -NoProfile -NonInteractive -Command \"if ((Get-FileHash -Algorithm SHA256 -LiteralPath '{ps_path}').Hash -ne '{sha256}') {{ exit 1 }}\""),
+        format!("if errorlevel 1 (echo %date% %time% empreinte du Setup invalide, mise a jour annulee >> \"{}\" & exit /b 1)", log.display()),
         "taskkill /F /IM subtitle-service.exe >nul 2>&1".to_string(),
         "taskkill /F /IM media-indexer.exe >nul 2>&1".to_string(),
         format!("\"{}\" /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /RELANCER=1", setup.display()),
@@ -243,7 +252,9 @@ pub fn launch_installer(setup: &Path) {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let dir = setup.parent().unwrap_or(Path::new("."));
     let bat = dir.join("apply.cmd");
-    if std::fs::write(&bat, apply_script(setup, &dir.join("update.log"))).is_err() {
+    let Some(sha) = VERIFIES.lock().ok().and_then(|v| v.get(setup).cloned()) else { return };
+    if !sha.bytes().all(|b| b.is_ascii_hexdigit()) { return; }
+    if std::fs::write(&bat, apply_script(setup, &dir.join("update.log"), &sha)).is_err() {
         return;
     }
     let _ = std::process::Command::new("cmd")
@@ -352,7 +363,8 @@ mod tests {
 
     #[test]
     fn apply_script_quotes_paths_and_kills_sidecars() {
-        let s = apply_script(Path::new(r"C:\a b\Setup.exe"), Path::new(r"C:\a b\u.log"));
+        let s = apply_script(Path::new(r"C:\a b\Setup.exe"), Path::new(r"C:\a b\u.log"), "abc123");
+        assert!(s.contains("Get-FileHash -Algorithm SHA256 -LiteralPath 'C:\\a b\\Setup.exe').Hash -ne 'abc123'"));
         assert!(s.contains("\"C:\\a b\\Setup.exe\" /SILENT"));
         assert!(s.contains("/RELANCER=1"));
         assert!(s.contains("taskkill /F /IM media-indexer.exe"));
