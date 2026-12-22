@@ -233,6 +233,9 @@ fn apply_script(setup: &Path, log: &Path, sha256: &str) -> String {
     [
         "@echo off".to_string(),
         "ping -n 3 127.0.0.1 >nul".to_string(),
+        // Setup remplacé depuis sa vérification : on n'arrête rien, on ne lance rien (recontrôlé juste avant le Setup).
+        format!("powershell -NoProfile -NonInteractive -Command \"if ((Get-FileHash -Algorithm SHA256 -LiteralPath '{ps_path}').Hash -ne '{sha256}') {{ exit 1 }}\""),
+        format!("if errorlevel 1 (echo %date% %time% empreinte du Setup invalide, mise a jour annulee >> \"{}\" & exit /b 1)", log.display()),
         "taskkill /F /IM subtitle-service.exe >nul 2>&1".to_string(),
         "taskkill /F /IM media-indexer.exe >nul 2>&1".to_string(),
         // Contrôle juste avant le lancement (Setup remplacé depuis sa vérification : on ne lance rien).
@@ -253,7 +256,10 @@ pub fn launch_installer(setup: &Path) {
     let dir = setup.parent().unwrap_or(Path::new("."));
     let bat = dir.join("apply.cmd");
     let Some(sha) = VERIFIES.lock().ok().and_then(|v| v.get(setup).cloned()).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit())) else {
-        let _ = std::fs::write(dir.join("update.log"), "Setup non vérifié pendant cette session : mise à jour non lancée\r\n");
+        use std::io::Write as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("update.log")) {
+            let _ = f.write_all("Setup non vérifié pendant cette session : mise à jour non lancée\r\n".as_bytes());
+        }
         return;
     };
     if std::fs::write(&bat, apply_script(setup, &dir.join("update.log"), &sha)).is_err() {
