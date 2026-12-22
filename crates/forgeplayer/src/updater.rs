@@ -375,6 +375,10 @@ mod tests {
         assert!(s.contains("Get-FileHash -Algorithm SHA256 -LiteralPath 'C:\\a b\\Setup.exe').Hash -ne 'abc123'"));
         assert!(s.contains("\"C:\\a b\\Setup.exe\" /SILENT"));
         assert!(s.contains("/RELANCER=1"));
+        let (hash, kill, setup) = (s.find("Get-FileHash").unwrap(), s.find("taskkill").unwrap(), s.find("/SILENT").unwrap());
+        assert!(hash < kill, "empreinte contrôlée avant d'arrêter les services");
+        assert!(s[..setup].rfind("if errorlevel 1").unwrap() > s[..setup].rfind("Get-FileHash").unwrap() && s[..setup].rfind("Get-FileHash").unwrap() > kill,
+            "recontrôle juste avant le Setup");
         assert!(s.contains("taskkill /F /IM media-indexer.exe"));
         assert!(s.ends_with("\r\n"));
     }
